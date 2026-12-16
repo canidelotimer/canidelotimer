@@ -9,7 +9,6 @@
 <meta name="apple-mobile-web-app-title" content="Canidelo">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#4A6DA7">
-<meta name="referrer" content="no-referrer">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.json">
@@ -165,28 +164,29 @@ async function waitEcho(tag, ms) {
   while (Date.now() - t0 < ms) { if (echoes[tag]) return true; await new Promise(r => setTimeout(r, 200)); }
   return !!echoes[tag];
 }
-function frameGet(url) {
-  // abre o endereço de envio numa moldura invisível (igual a escrevê-lo no browser)
-  const f = document.createElement('iframe');
-  f.style.cssText = 'position:absolute;width:1px;height:1px;left:-9999px;top:-9999px;border:0;opacity:0';
-  f.setAttribute('aria-hidden', 'true');
-  f.setAttribute('referrerpolicy', 'no-referrer');
-  f.src = url;
-  document.body.appendChild(f);
-  setTimeout(() => { try { f.remove(); } catch (e) {} }, 15000);
-}
 async function publish(t, text, to) {
+  // método da 1.ª versão (POST normal) — o único que o serviço aceita vindo de uma página web
   const tag = newTag();
-  const url = pubUrl(t, text, to, tag);
-  const listening = await ensureStream();
+  const url = 'https://ntfy.sh/' + t + '?title=' + encodeURIComponent(to) + '&tags=' + tag;
   if (!navigator.onLine) return { ok: false, why: 'o telemóvel está sem internet' };
-  // 1.ª forma: moldura invisível
-  frameGet(url);
-  if (listening && await waitEcho(tag, 5000)) return { ok: true };
-  // 2.ª forma (se a 1.ª não chegou): pedido simples
-  try { await fetch(url, { mode: 'no-cors', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: withTimeout(8000) }); } catch (e) {}
-  if (listening && await waitEcho(tag, 5000)) return { ok: true };
-  return { ok: listening ? 'lost' : 'maybe' };
+  const listening = await ensureStream();
+  let why = '';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await fetch(url, { method: 'POST', body: text, signal: withTimeout(10000) });
+      if (r.ok) {
+        if (!listening) return { ok: true };
+        return (await waitEcho(tag, 6000)) ? { ok: true } : { ok: true, slow: true };
+      }
+      why = r.status === 429 ? 'limite de envios do serviço atingido — espera uns minutos' : 'o serviço respondeu ' + r.status;
+      return { ok: false, why };
+    } catch (e) {
+      why = (e && e.name === 'AbortError') ? 'sem resposta em 10 segundos'
+          : 'o serviço não aceitou o pedido (pode ser o limite de envios — espera uns minutos)';
+      await new Promise(r => setTimeout(r, 1500));
+    }
+  }
+  return { ok: false, why };
 }
 async function send(text, to) {
   if (!topic()) { openSheet('code'); return false; }
@@ -216,7 +216,7 @@ async function testLink() {
   const r = await publish('canidelo-tel-' + c, 'ping', 'ping');
   if (r.ok === false) { say('✖ Não enviou: ' + r.why, false); return; }
   for (let i = 0; i < 16 && !(pongs.pc && pongs.tab); i++) await new Promise(r => setTimeout(r, 250));
-  const sent = r.ok === true ? '✔ Envio confirmado' : (r.ok === 'lost' ? '✖ O envio não chegou ao serviço' : '⚠ Envio sem confirmação');
+  const sent = r.ok === true ? '✔ Envio confirmado' : '⚠ Envio sem confirmação';
   const parts = [sent, pongs.pc ? '✔ PC respondeu' : '— PC não respondeu', pongs.tab ? '✔ Tablet respondeu' : '— Tablet não respondeu'];
   if (pongs.pc || pongs.tab) say(parts.join(' · ') + '. Está tudo certo.', true);
   else if (r.ok === true) say(parts.join(' · ') + '. O envio funciona; o PC e o tablet não responderam — estão abertos e atualizados?', null);
@@ -238,7 +238,7 @@ function renderWho() {
   $('whoAv').textContent = n ? n.charAt(0).toUpperCase() : '?';
 }
 function renderFoot() {
-  $('foot').textContent = (topic() ? 'Código do telemóvel: ' + pretty(code) : 'Falta o código de ligação — toca em ⚙︎') + '  ·  versão 9';
+  $('foot').textContent = (topic() ? 'Código do telemóvel: ' + pretty(code) : 'Falta o código de ligação — toca em ⚙︎') + '  ·  versão 10';
 }
 function openSheet(mode) {
   sheetMode = mode;
