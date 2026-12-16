@@ -92,6 +92,7 @@ textarea:focus{outline:none;border-color:var(--a)}
   <p id="shP">Escreve o código do iPhone que recebeste (só é preciso uma vez).</p>
   <input id="shI" autocomplete="off" autocapitalize="none" spellcheck="false">
   <div class="btns"><button class="ghost" id="shC">Cancelar</button><button class="prim" id="shOk">Guardar</button></div>
+  <button class="ghost" id="shTest" style="width:100%;height:46px;border-radius:14px;font-weight:600;margin-top:10px">Testar ligação</button>
 </div></div>
 
 <div class="toast" id="toast"></div>
@@ -104,13 +105,16 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 };
-let code = store.get('ct_code', '');
+let code = String(store.get('ct_code', '') || '');
 let dest = store.get('ct_dest', 'Tablet');
 let quick = store.get('ct_quick', DEF);
 let sheetMode = 'code';
 
+function clean(v) {
+  return String(v || '').toLowerCase().replace(/^.*ntfy\.sh\//, '').replace(/^canidelo-tel-/, '').replace(/[^a-z0-9]/g, '');
+}
 function topic() {
-  const c = code.trim().replace(/^https?:\/\/ntfy\.sh\//, '').replace(/^canidelo-tel-/, '');
+  const c = clean(code);
   return c ? 'canidelo-tel-' + c : '';
 }
 function toast(msg, err) {
@@ -121,17 +125,37 @@ function hhmm() { const d = new Date(); return String(d.getHours()).padStart(2, 
 
 async function send(text, to) {
   if (!topic()) { openSheet('code'); return false; }
+  const base = 'https://ntfy.sh/' + topic();
+  let why = '';
+  // 1.ª forma: envio normal (com confirmação do servidor)
   try {
-    const r = await fetch('https://ntfy.sh/' + encodeURIComponent(topic()) + '?title=' + encodeURIComponent(to), {
-      method: 'POST', body: text
+    const r = await fetch(base + '?title=' + encodeURIComponent(to), {
+      method: 'POST', body: text, cache: 'no-store',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' }
     });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    if (navigator.vibrate) navigator.vibrate(40);
-    return true;
+    if (r.ok) return true;
+    why = 'o servidor respondeu ' + r.status + (r.status === 429 ? ' (demasiados envios seguidos, espera 1 minuto)' : '');
+  } catch (e) { why = (e && e.message) || 'falha de ligação'; }
+  // 2.ª forma: envio simples (funciona mesmo quando o Safari bloqueia a resposta)
+  try {
+    await fetch(base + '/publish?title=' + encodeURIComponent(to) + '&message=' + encodeURIComponent(text), {
+      method: 'GET', mode: 'no-cors', cache: 'no-store'
+    });
+    return 'unconfirmed';
   } catch (e) {
-    toast('✖ Não enviou. Tens internet?', true);
+    if (!navigator.onLine) why = 'o iPhone diz que está sem internet';
+    toast('✖ Não enviou: ' + why, true);
     return false;
   }
+}
+async function testLink() {
+  toast('A testar…');
+  try {
+    const r = await fetch('https://ntfy.sh/v1/health', { cache: 'no-store' });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.healthy !== false) toast('✔ Ligação ao serviço OK · código ' + (topic() ? 'guardado' : 'em falta'));
+    else toast('✖ O serviço respondeu ' + r.status, true);
+  } catch (e) { toast('✖ Não consegui chegar ao serviço: ' + ((e && e.message) || 'erro'), true); }
 }
 
 function renderDest() {
@@ -144,10 +168,11 @@ function renderQuick() {
   [...$('quick').querySelectorAll('[data-i] .lbl')].forEach((s, i) => s.textContent = quick[i]);
 }
 function renderFoot() {
-  $('foot').textContent = topic() ? 'Ligado com o código ' + code.trim().slice(0, 4).toUpperCase() + '…' : 'Falta o código de ligação — toca em ⚙︎';
+  $('foot').textContent = topic() ? 'Código guardado: ' + clean(code).slice(0, 4) + '… (' + clean(code).length + ' caracteres)' : 'Falta o código de ligação — toca em ⚙︎';
 }
 function openSheet(mode) {
   sheetMode = mode;
+  $('shTest').style.display = mode === 'code' ? 'block' : 'none';
   if (mode === 'code') {
     $('shT').textContent = 'Código de ligação';
     $('shP').textContent = 'Escreve o código do iPhone que recebeste. Só é preciso uma vez.';
@@ -171,7 +196,8 @@ $('quick').addEventListener('click', async e => {
   if (e.target.closest('[data-add]')) { openSheet('quick'); return; }
   const b = e.target.closest('[data-i]'); if (!b || document.body.classList.contains('editing')) return;
   const q = quick[+b.dataset.i];
-  if (await send(q, dest)) toast('✔ "' + q + '" enviada para ' + dest + ' às ' + hhmm());
+  const ok = await send(q, dest);
+  if (ok) toast((ok === true ? '✔ ' : '➜ ') + '"' + q + '" enviada para ' + dest + ' às ' + hhmm());
 });
 $('edit').addEventListener('click', () => {
   document.body.classList.toggle('editing');
@@ -179,18 +205,21 @@ $('edit').addEventListener('click', () => {
   renderQuick();
 });
 $('fb').addEventListener('click', async () => {
-  if (await send('feedback', 'Feedback')) toast('😉 Alerta de feedback enviado às ' + hhmm());
+  const ok = await send('feedback', 'Feedback');
+  if (ok) toast('😉 Alerta de feedback enviado às ' + hhmm());
 });
 $('send').addEventListener('click', async () => {
   const t = $('txt').value.trim();
   if (!t) { toast('Escreve primeiro a mensagem', true); $('txt').focus(); return; }
-  if (await send(t, dest)) { toast('✔ Enviada para ' + dest + ' às ' + hhmm()); $('txt').value = ''; $('txt').blur(); }
+  const ok = await send(t, dest);
+  if (ok) { toast((ok === true ? '✔ ' : '➜ ') + 'Enviada para ' + dest + ' às ' + hhmm()); $('txt').value = ''; $('txt').blur(); }
 });
 $('cfg').addEventListener('click', () => openSheet('code'));
 $('shC').addEventListener('click', () => $('sheet').classList.remove('open'));
+$('shTest').addEventListener('click', testLink);
 $('shOk').addEventListener('click', () => {
   const v = $('shI').value.trim();
-  if (sheetMode === 'code') { code = v; store.set('ct_code', code); renderFoot(); if (v) toast('✔ Código guardado'); }
+  if (sheetMode === 'code') { code = clean(v); store.set('ct_code', code); renderFoot(); if (code) toast('✔ Código guardado'); }
   else if (v) { quick.push(v); store.set('ct_quick', quick); renderQuick(); }
   $('sheet').classList.remove('open');
 });
