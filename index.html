@@ -42,7 +42,7 @@ textarea{width:100%;min-height:96px;border:1.5px solid var(--line);border-radius
 textarea:focus{outline:none;border-color:var(--a)}
 .send{width:100%;margin-top:10px;background:var(--a);color:#fff;border-radius:16px;height:54px;font-weight:700;font-size:18px}
 .send:active{background:var(--ad)}
-.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 24px);transform:translateX(-50%) translateY(20px);background:#1f2a44;color:#fff;padding:12px 18px;border-radius:14px;font-weight:600;opacity:0;transition:.25s;max-width:90%;text-align:center;pointer-events:none}
+.toast{z-index:20;position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 24px);transform:translateX(-50%) translateY(20px);background:#1f2a44;color:#fff;padding:12px 18px;border-radius:14px;font-weight:600;opacity:0;transition:.25s;max-width:90%;text-align:center;pointer-events:none}
 .toast.show{opacity:1;transform:translateX(-50%)}
 .toast.err{background:var(--red)}
 .sheet{position:fixed;inset:0;background:rgba(20,26,40,.45);display:none;align-items:flex-end;justify-content:center;z-index:5}
@@ -91,6 +91,9 @@ textarea:focus{outline:none;border-color:var(--a)}
   <h3 id="shT">Código de ligação</h3>
   <p id="shP">Escreve o código do iPhone que recebeste (só é preciso uma vez).</p>
   <input id="shI" autocomplete="off" autocapitalize="none" spellcheck="false">
+  <div id="nameBox" style="margin-top:12px"><p style="margin:0 0 6px">O teu nome (opcional) — aparece com as tuas mensagens</p>
+  <input id="shN" autocomplete="off" placeholder="ex.: João" maxlength="24"></div>
+  <div id="shRes" style="margin-top:10px;font-size:14px;font-weight:600;min-height:20px"></div>
   <div class="btns"><button class="ghost" id="shC">Cancelar</button><button class="prim" id="shOk">Guardar</button></div>
   <button class="ghost" id="shTest" style="width:100%;height:46px;border-radius:14px;font-weight:600;margin-top:10px">Testar ligação</button>
 </div></div>
@@ -106,6 +109,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 };
 let code = String(store.get('ct_code', '') || '');
+let myName = String(store.get('ct_name', '') || '');
 let dest = store.get('ct_dest', 'Tablet');
 let quick = store.get('ct_quick', DEF);
 let sheetMode = 'code';
@@ -125,17 +129,18 @@ function hhmm() { const d = new Date(); return String(d.getHours()).padStart(2, 
 
 async function send(text, to) {
   if (!topic()) { openSheet('code'); return false; }
+  if (to !== 'Feedback' && myName.trim()) text = myName.trim() + ': ' + text;
   const base = 'https://ntfy.sh/' + topic();
   let why = '';
   // 1.ª forma: envio normal (com confirmação do servidor)
   try {
     const r = await fetch(base + '?title=' + encodeURIComponent(to), {
-      method: 'POST', body: text, cache: 'no-store',
+      method: 'POST', body: text, cache: 'no-store', signal: withTimeout(8000),
       headers: { 'Content-Type': 'text/plain;charset=UTF-8' }
     });
     if (r.ok) return true;
     why = 'o servidor respondeu ' + r.status + (r.status === 429 ? ' (demasiados envios seguidos, espera 1 minuto)' : '');
-  } catch (e) { why = (e && e.message) || 'falha de ligação'; }
+  } catch (e) { why = (e && e.name === 'AbortError') ? 'sem resposta em 8 segundos' : ((e && e.message) || 'falha de ligação'); }
   // 2.ª forma: envio simples (funciona mesmo quando o Safari bloqueia a resposta)
   try {
     await fetch(base + '/publish?title=' + encodeURIComponent(to) + '&message=' + encodeURIComponent(text), {
@@ -148,14 +153,27 @@ async function send(text, to) {
     return false;
   }
 }
+function withTimeout(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }
 async function testLink() {
-  toast('A testar…');
+  const out = $('shRes');
+  const say = (t, ok) => { out.textContent = t; out.style.color = ok ? '#2e7d32' : (ok === false ? '#d32f2f' : '#737a85'); };
+  say('A testar…');
+  const c = clean($('shI').value);
+  if (c.length !== 20) { say('✖ O código tem ' + c.length + ' caracteres — devem ser 20. Confirma o código.', false); return; }
   try {
-    const r = await fetch('https://ntfy.sh/v1/health', { cache: 'no-store' });
-    const j = await r.json().catch(() => ({}));
-    if (r.ok && j.healthy !== false) toast('✔ Ligação ao serviço OK · código ' + (topic() ? 'guardado' : 'em falta'));
-    else toast('✖ O serviço respondeu ' + r.status, true);
-  } catch (e) { toast('✖ Não consegui chegar ao serviço: ' + ((e && e.message) || 'erro'), true); }
+    const r = await fetch('https://ntfy.sh/v1/health', { cache: 'no-store', signal: withTimeout(8000) });
+    if (!r.ok) { say('✖ O serviço respondeu ' + r.status, false); return; }
+  } catch (e) {
+    say('✖ Não chego ao serviço (' + ((e && e.name === 'AbortError') ? 'sem resposta em 8 s' : ((e && e.message) || 'erro')) + '). Abre ntfy.sh no Safari para ver se abre.', false);
+    return;
+  }
+  try {
+    const r = await fetch('https://ntfy.sh/canidelo-tel-' + c + '?title=Teste', { method: 'POST', body: 'teste', cache: 'no-store', signal: withTimeout(8000), headers: { 'Content-Type': 'text/plain;charset=UTF-8' } });
+    if (r.ok) say('✔ Tudo OK: o serviço respondeu e o envio funcionou.', true);
+    else say('✖ Envio recusado pelo serviço (código ' + r.status + ').', false);
+  } catch (e) {
+    say('✖ O serviço responde, mas o envio falhou: ' + ((e && e.message) || 'erro'), false);
+  }
 }
 
 function renderDest() {
@@ -168,14 +186,16 @@ function renderQuick() {
   [...$('quick').querySelectorAll('[data-i] .lbl')].forEach((s, i) => s.textContent = quick[i]);
 }
 function renderFoot() {
-  $('foot').textContent = topic() ? 'Código guardado: ' + clean(code).slice(0, 4) + '… (' + clean(code).length + ' caracteres)' : 'Falta o código de ligação — toca em ⚙︎';
+  $('foot').textContent = topic() ? 'Código ' + clean(code).slice(0, 4) + '… (' + clean(code).length + ' caracteres)' + (myName ? ' · ' + myName : '') : 'Falta o código de ligação — toca em ⚙︎';
 }
 function openSheet(mode) {
   sheetMode = mode;
   $('shTest').style.display = mode === 'code' ? 'block' : 'none';
+  $('nameBox').style.display = mode === 'code' ? 'block' : 'none';
+  $('shN').value = myName; $('shRes').textContent = '';
   if (mode === 'code') {
     $('shT').textContent = 'Código de ligação';
-    $('shP').textContent = 'Escreve o código do iPhone que recebeste. Só é preciso uma vez.';
+    $('shP').textContent = 'Código de ligação do iPhone (20 letras e números). Só é preciso uma vez.';
     $('shI').value = code; $('shI').placeholder = 'cola aqui o código';
   } else {
     $('shT').textContent = 'Nova mensagem rápida';
@@ -219,7 +239,11 @@ $('shC').addEventListener('click', () => $('sheet').classList.remove('open'));
 $('shTest').addEventListener('click', testLink);
 $('shOk').addEventListener('click', () => {
   const v = $('shI').value.trim();
-  if (sheetMode === 'code') { code = clean(v); store.set('ct_code', code); renderFoot(); if (code) toast('✔ Código guardado'); }
+  if (sheetMode === 'code') {
+    code = clean(v); store.set('ct_code', code);
+    myName = $('shN').value.trim(); store.set('ct_name', myName);
+    renderFoot(); if (code) toast('✔ Guardado');
+  }
   else if (v) { quick.push(v); store.set('ct_quick', quick); renderQuick(); }
   $('sheet').classList.remove('open');
 });
