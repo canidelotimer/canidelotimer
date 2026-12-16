@@ -119,6 +119,7 @@ textarea:focus{outline:none;border-color:var(--a)}
 
 <div class="toast" id="toast"></div>
 
+<script src="mqtt.min.js"></script>
 <script>
 {
 const $ = id => document.getElementById(id);
@@ -164,29 +165,49 @@ async function waitEcho(tag, ms) {
   while (Date.now() - t0 < ms) { if (echoes[tag]) return true; await new Promise(r => setTimeout(r, 200)); }
   return !!echoes[tag];
 }
-async function publish(t, text, to) {
-  // método da 1.ª versão (POST normal) — o único que o serviço aceita vindo de uma página web
-  const tag = newTag();
-  const url = 'https://ntfy.sh/' + t + '?title=' + encodeURIComponent(to) + '&tags=' + tag;
-  if (!navigator.onLine) return { ok: false, why: 'o telemóvel está sem internet' };
-  const listening = await ensureStream();
-  let why = '';
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const r = await fetch(url, { method: 'POST', body: text, signal: withTimeout(10000) });
-      if (r.ok) {
-        if (!listening) return { ok: true };
-        return (await waitEcho(tag, 6000)) ? { ok: true } : { ok: true, slow: true };
-      }
-      why = r.status === 429 ? 'limite de envios do serviço atingido — espera uns minutos' : 'o serviço respondeu ' + r.status;
-      return { ok: false, why };
-    } catch (e) {
-      why = (e && e.name === 'AbortError') ? 'sem resposta em 10 segundos'
-          : 'o serviço não aceitou o pedido (pode ser o limite de envios — espera uns minutos)';
-      await new Promise(r => setTimeout(r, 1500));
-    }
+// ---------- envio por MQTT (HiveMQ + EMQX): servidores feitos para aceitar páginas web ----------
+const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt'];
+let mq = [], mqTopic = '', mqKey = null, mqFor = '';
+const te = new TextEncoder(), td = new TextDecoder();
+async function sha(str) { return new Uint8Array(await crypto.subtle.digest('SHA-256', te.encode(str))); }
+function b64(u8) { let s = ''; for (const x of u8) s += String.fromCharCode(x); return btoa(s); }
+function unb64(s) { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+async function enc(str) {
+  const iv = crypto.getRandomValues(new Uint8Array(16));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv }, mqKey, te.encode(str)));
+  const all = new Uint8Array(16 + ct.length); all.set(iv); all.set(ct, 16); return b64(all);
+}
+async function dec(s) {
+  const all = unb64(s);
+  return td.decode(await crypto.subtle.decrypt({ name: 'AES-CBC', iv: all.slice(0, 16) }, mqKey, all.slice(16)));
+}
+async function connectMqtt() {
+  const c = clean(code);
+  if (c.length !== 8 || typeof mqtt === 'undefined' || !crypto.subtle) return;
+  if (mqFor === c && mq.length) return;
+  for (const cl of mq) { try { cl.end(true); } catch (e) {} }
+  mq = []; mqFor = c;
+  mqKey = await crypto.subtle.importKey('raw', await sha('canidelo-msg|' + c), { name: 'AES-CBC' }, false, ['encrypt', 'decrypt']);
+  mqTopic = 'canidelo/' + Array.from(await sha('canidelo-topic|' + c)).map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 24);
+  for (const url of BROKERS) {
+    const cl = mqtt.connect(url, { clientId: 'ctw' + Math.random().toString(36).slice(2, 10), clean: true, connectTimeout: 8000, reconnectPeriod: 3000, keepalive: 30 });
+    cl.on('connect', () => cl.subscribe(mqTopic));
+    cl.on('message', async (t, buf) => { try { const j = JSON.parse(await dec(buf.toString())); if (j.id) echoes[j.id] = true; } catch (e) {} });
+    cl.on('error', () => {});
+    mq.push(cl);
   }
-  return { ok: false, why };
+}
+async function publish(_t, text, to) {
+  if (!navigator.onLine) return { ok: false, why: 'o telemóvel está sem internet' };
+  if (typeof mqtt === 'undefined') return { ok: false, why: 'a app não carregou bem — fecha e volta a abrir' };
+  await connectMqtt();
+  for (let i = 0; i < 24 && !mq.some(c => c.connected); i++) await new Promise(r => setTimeout(r, 250));
+  const live = mq.filter(c => c.connected);
+  if (!live.length) return { ok: false, why: 'não consegui ligar aos servidores de mensagens' };
+  const id = newTag();
+  const payload = await enc(JSON.stringify({ id, to, text, t: Math.floor(Date.now() / 1000) }));
+  for (const c of live) { try { c.publish(mqTopic, payload); } catch (e) {} }
+  return (await waitEcho(id, 6000)) ? { ok: true } : { ok: 'maybe' };
 }
 async function send(text, to) {
   if (!topic()) { openSheet('code'); return false; }
@@ -209,6 +230,7 @@ async function testLink() {
   const c = clean($('shI').value);
   if (c.length !== 8) { say('✖ O código deve ter 8 letras/números (ex.: ABCD-2345). Este tem ' + c.length + '.', false); return; }
   if (c !== clean(code)) { code = c; store.set('ct_code', code); renderFoot(); connectState(); }
+  await connectMqtt();
   say('A testar… (até 12 segundos)');
   const listening = await ensureStream();
   if (!listening) { say('✖ Não consigo ouvir o canal de mensagens. Confirma a internet e tenta outra vez.', false); return; }
@@ -238,7 +260,7 @@ function renderWho() {
   $('whoAv').textContent = n ? n.charAt(0).toUpperCase() : '?';
 }
 function renderFoot() {
-  $('foot').textContent = (topic() ? 'Código do telemóvel: ' + pretty(code) : 'Falta o código de ligação — toca em ⚙︎') + '  ·  versão 10';
+  $('foot').textContent = (topic() ? 'Código do telemóvel: ' + pretty(code) : 'Falta o código de ligação — toca em ⚙︎') + '  ·  versão 11';
 }
 function openSheet(mode) {
   sheetMode = mode;
@@ -298,7 +320,7 @@ $('shOk').addEventListener('click', () => {
     if (clean(v).length !== 8) { $('shRes').textContent = '✖ O código deve ter 8 letras/números (ex.: ABCD-2345).'; $('shRes').style.color = '#d32f2f'; return; }
     code = clean(v); store.set('ct_code', code);
     myName = n; store.set('ct_name', myName);
-    renderFoot(); renderWho(); connectState(); if (code) toast('✔ Guardado');
+    renderFoot(); renderWho(); connectState(); connectMqtt(); if (code) toast('✔ Guardado');
   }
   else if (v) { quick.push(v); store.set('ct_quick', quick); renderQuick(); }
   $('sheet').classList.remove('open');
@@ -338,7 +360,7 @@ function renderTimer() {
   $('tPart').textContent = tst.title;
 }
 setInterval(renderTimer, 500);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) connectState(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { connectState(); for (const c of mq) { try { if (!c.connected) c.reconnect(); } catch (e) {} } } });
 
 // ---------- instalar como app (Android e iPhone) ----------
 const standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
@@ -361,7 +383,7 @@ if (isIOS && !standalone) showInstall('Para pôr o ícone no ecrã: Partilhar �
 if ('serviceWorker' in navigator) { window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); }); }
 
 if (clean(code).length !== 8) { code = ''; }
-renderDest(); renderQuick(); renderFoot(); renderWho(); connectState();
+renderDest(); renderQuick(); renderFoot(); renderWho(); connectState(); connectMqtt();
 if (!topic() || !myName.trim()) openSheet('code');
 }
 </script>

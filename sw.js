@@ -1,7 +1,7 @@
 // Canidelo Timer — service worker: permite instalar a app no Android e abrir sem rede.
 // Sempre que há internet usa a versão mais recente da página; os envios (ntfy.sh) nunca passam pela cache.
-const CACHE = 'canidelo-v10';
-const SHELL = ['./', 'index.html', 'manifest.json', 'logo.png', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
+const CACHE = 'canidelo-v11';
+const SHELL = ['./', 'index.html', 'manifest.json', 'mqtt.min.js', 'logo.png', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}));
   self.skipWaiting();
