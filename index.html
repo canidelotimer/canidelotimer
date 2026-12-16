@@ -23,6 +23,17 @@ header img{width:44px;height:44px}
 header h1{font-size:21px;margin:0;font-weight:650;flex:1}
 header button{background:rgba(255,255,255,.16);color:#fff;width:40px;height:40px;border-radius:20px;font-size:19px}
 main{padding:16px;max-width:520px;margin:0 auto}
+.who{display:flex;align-items:center;gap:12px;background:#fff;border:1.5px solid var(--line);border-radius:18px;padding:10px 12px;margin-bottom:14px}
+.who .av{width:42px;height:42px;border-radius:21px;background:var(--a);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;flex:none}
+.who .wt{flex:1;min-width:0}.who small{display:block;color:var(--soft);font-size:12px}.who b{display:block;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tchip{display:flex;align-items:center;gap:8px;margin:-4px auto 14px;width:fit-content;max-width:100%;border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13px;color:var(--soft);background:transparent}
+.tchip[hidden]{display:none}
+.tchip #tTime{font-variant-numeric:tabular-nums;font-weight:600;color:var(--ink)}
+.tchip #tPart{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+.tchip .tsep{opacity:.5}
+.tchip.warn #tTime{color:var(--red)}
+.tchip.over{border-color:#f1b9b9}.tchip.over #tTime{color:var(--red)}
+.tchip.pause #tTime{color:var(--soft)}
 .fb{width:100%;background:var(--red);color:#fff;border-radius:22px;padding:22px 16px;display:flex;align-items:center;justify-content:center;gap:14px;font-size:30px;font-weight:800;letter-spacing:.5px;box-shadow:0 6px 18px rgba(211,47,47,.35)}
 .fb span{font-size:40px}
 .fb small{display:block;font-size:13px;font-weight:500;opacity:.85;letter-spacing:0}
@@ -68,6 +79,8 @@ textarea:focus{outline:none;border-color:var(--a)}
 </header>
 
 <main id="app">
+  <div class="who" id="who"><span class="av" id="whoAv">?</span><div class="wt"><small>A enviar como</small><b id="whoName">—</b></div><button class="link" id="whoEdit">Alterar</button></div>
+  <div class="tchip" id="tchip" hidden><span id="tTime">0:00</span><span class="tsep">·</span><span id="tPart"></span></div>
   <button class="fb" id="fb"><span>😉</span><div>FEEDBACK<small>Alerta para a mesa de mistura (PC)</small></div></button>
 
   <h2>Enviar mensagem para</h2>
@@ -91,7 +104,7 @@ textarea:focus{outline:none;border-color:var(--a)}
   <h3 id="shT">Código de ligação</h3>
   <p id="shP">Escreve o código do iPhone que recebeste (só é preciso uma vez).</p>
   <input id="shI" autocomplete="off" autocapitalize="none" spellcheck="false">
-  <div id="nameBox" style="margin-top:12px"><p style="margin:0 0 6px">O teu nome (opcional) — aparece com as tuas mensagens</p>
+  <div id="nameBox" style="margin-top:12px"><p style="margin:0 0 6px">O teu nome — aparece em todas as mensagens que enviares</p>
   <input id="shN" autocomplete="off" placeholder="ex.: João" maxlength="24"></div>
   <div id="shRes" style="margin-top:10px;font-size:14px;font-weight:600;min-height:20px"></div>
   <div class="btns"><button class="ghost" id="shC">Cancelar</button><button class="prim" id="shOk">Guardar</button></div>
@@ -127,28 +140,27 @@ function toast(msg, err) {
 }
 function hhmm() { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
 
+function pubUrl(t, text, to) {
+  return 'https://ntfy.sh/' + t + '/publish?title=' + encodeURIComponent(to) + '&message=' + encodeURIComponent(text);
+}
 async function send(text, to) {
   if (!topic()) { openSheet('code'); return false; }
-  if (to !== 'Feedback' && myName.trim()) text = myName.trim() + ': ' + text;
-  const base = 'https://ntfy.sh/' + topic();
+  if (!myName.trim()) { openSheet('code'); toast('Escreve primeiro o teu nome', true); return false; }
+  if (to === 'Feedback') text = myName.trim();
+  else text = myName.trim() + ': ' + text;
   let why = '';
-  // 1.ª forma: envio normal (com confirmação do servidor)
+  // 1.ª forma: pedido simples (o mesmo tipo que o Safari deixa ler)
   try {
-    const r = await fetch(base + '?title=' + encodeURIComponent(to), {
-      method: 'POST', body: text, cache: 'no-store', signal: withTimeout(8000),
-      headers: { 'Content-Type': 'text/plain;charset=UTF-8' }
-    });
+    const r = await fetch(pubUrl(topic(), text, to), { cache: 'no-store', signal: withTimeout(8000) });
     if (r.ok) return true;
-    why = 'o servidor respondeu ' + r.status + (r.status === 429 ? ' (demasiados envios seguidos, espera 1 minuto)' : '');
+    why = 'o serviço respondeu ' + r.status + (r.status === 429 ? ' (demasiados envios seguidos, espera 1 minuto)' : '');
+    if (r.status >= 400 && r.status < 500) { toast('✖ Não enviou: ' + why, true); return false; }
   } catch (e) { why = (e && e.name === 'AbortError') ? 'sem resposta em 8 segundos' : ((e && e.message) || 'falha de ligação'); }
-  // 2.ª forma: envio simples (funciona mesmo quando o Safari bloqueia a resposta)
+  // 2.ª forma: envio "às cegas" (sai, mas sem confirmação)
   try {
-    await fetch(base + '/publish?title=' + encodeURIComponent(to) + '&message=' + encodeURIComponent(text), {
-      method: 'GET', mode: 'no-cors', cache: 'no-store'
-    });
+    await fetch(pubUrl(topic(), text, to), { mode: 'no-cors', cache: 'no-store', signal: withTimeout(8000) });
     return 'unconfirmed';
   } catch (e) {
-    if (!navigator.onLine) why = 'o iPhone diz que está sem internet';
     toast('✖ Não enviou: ' + why, true);
     return false;
   }
@@ -168,7 +180,7 @@ async function testLink() {
     return;
   }
   try {
-    const r = await fetch('https://ntfy.sh/canidelo-tel-' + c + '?title=Teste', { method: 'POST', body: 'teste', cache: 'no-store', signal: withTimeout(8000), headers: { 'Content-Type': 'text/plain;charset=UTF-8' } });
+    const r = await fetch(pubUrl('canidelo-tel-' + c, 'teste', 'Teste'), { cache: 'no-store', signal: withTimeout(8000) });
     if (r.ok) say('✔ Tudo OK: o serviço respondeu e o envio funcionou.', true);
     else say('✖ Envio recusado pelo serviço (código ' + r.status + ').', false);
   } catch (e) {
@@ -185,8 +197,13 @@ function renderQuick() {
     `<button data-add="1" style="color:var(--a);border-style:dashed;display:${document.body.classList.contains('editing') ? 'block' : 'none'}">＋ Nova</button>`;
   [...$('quick').querySelectorAll('[data-i] .lbl')].forEach((s, i) => s.textContent = quick[i]);
 }
+function renderWho() {
+  const n = myName.trim();
+  $('whoName').textContent = n || 'Sem nome — toca em Alterar';
+  $('whoAv').textContent = n ? n.charAt(0).toUpperCase() : '?';
+}
 function renderFoot() {
-  $('foot').textContent = topic() ? 'Código ' + clean(code).slice(0, 4) + '… (' + clean(code).length + ' caracteres)' + (myName ? ' · ' + myName : '') : 'Falta o código de ligação — toca em ⚙︎';
+  $('foot').textContent = topic() ? 'Código ' + clean(code).slice(0, 4) + '… (' + clean(code).length + ' caracteres)' : 'Falta o código de ligação — toca em ⚙︎';
 }
 function openSheet(mode) {
   sheetMode = mode;
@@ -195,7 +212,7 @@ function openSheet(mode) {
   $('shN').value = myName; $('shRes').textContent = '';
   if (mode === 'code') {
     $('shT').textContent = 'Código de ligação';
-    $('shP').textContent = 'Código de ligação do iPhone (20 letras e números). Só é preciso uma vez.';
+    $('shP').textContent = 'Código de ligação (20 letras e números). Só é preciso uma vez.';
     $('shI').value = code; $('shI').placeholder = 'cola aqui o código';
   } else {
     $('shT').textContent = 'Nova mensagem rápida';
@@ -226,7 +243,7 @@ $('edit').addEventListener('click', () => {
 });
 $('fb').addEventListener('click', async () => {
   const ok = await send('feedback', 'Feedback');
-  if (ok) toast('😉 Alerta de feedback enviado às ' + hhmm());
+  if (ok) toast('😉 Alerta de feedback enviado às ' + hhmm() + ' por ' + myName.trim());
 });
 $('send').addEventListener('click', async () => {
   const t = $('txt').value.trim();
@@ -235,22 +252,57 @@ $('send').addEventListener('click', async () => {
   if (ok) { toast((ok === true ? '✔ ' : '➜ ') + 'Enviada para ' + dest + ' às ' + hhmm()); $('txt').value = ''; $('txt').blur(); }
 });
 $('cfg').addEventListener('click', () => openSheet('code'));
+$('whoEdit').addEventListener('click', () => { openSheet('code'); setTimeout(() => $('shN').focus(), 80); });
 $('shC').addEventListener('click', () => $('sheet').classList.remove('open'));
 $('shTest').addEventListener('click', testLink);
 $('shOk').addEventListener('click', () => {
   const v = $('shI').value.trim();
   if (sheetMode === 'code') {
+    const n = $('shN').value.trim();
+    if (!n) { $('shRes').textContent = '✖ Escreve o teu nome.'; $('shRes').style.color = '#d32f2f'; $('shN').focus(); return; }
     code = clean(v); store.set('ct_code', code);
-    myName = $('shN').value.trim(); store.set('ct_name', myName);
-    renderFoot(); if (code) toast('✔ Guardado');
+    myName = n; store.set('ct_name', myName);
+    renderFoot(); renderWho(); connectState(); if (code) toast('✔ Guardado');
   }
   else if (v) { quick.push(v); store.set('ct_quick', quick); renderQuick(); }
   $('sheet').classList.remove('open');
 });
 $('shI').addEventListener('keydown', e => { if (e.key === 'Enter') $('shOk').click(); });
 
-renderDest(); renderQuick(); renderFoot();
-if (!topic()) openSheet('code');
+// ---------- tempo da reunião (discreto) ----------
+let tst = null, es = null;
+function connectState() {
+  if (!topic() || typeof EventSource === 'undefined') return;
+  try { if (es) es.close(); } catch (e) {}
+  es = new EventSource('https://ntfy.sh/' + topic() + '/sse?since=10m');
+  es.onmessage = ev => {
+    let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (m.event !== 'message' || m.title !== 'estado') return;
+    let p; try { p = JSON.parse(m.message); } catch (e) { return; }
+    const age = Math.max(0, Date.now() / 1000 - m.time);
+    if (!p.running) { tst = null; renderTimer(); return; }
+    const lag = age > 3 ? age : 0;
+    tst = { title: p.title || '', paused: !!p.paused, rem: p.rem, min: p.min || 0, end: Date.now() + (p.rem - (p.paused ? 0 : lag)) * 1000, seen: Date.now() - age * 1000 };
+    renderTimer();
+  };
+}
+function fmt(r) { const a = Math.abs(r); return (r < 0 ? '+' : '') + Math.floor(a / 60) + ':' + String(a % 60).padStart(2, '0'); }
+function renderTimer() {
+  const c = $('tchip');
+  if (!tst || Date.now() - tst.seen > 9 * 60 * 1000) { c.hidden = true; return; }
+  const r = tst.paused ? tst.rem : Math.ceil((tst.end - Date.now()) / 1000);
+  if (r < -3 * 3600) { c.hidden = true; return; }
+  const warn = tst.min >= 5 ? 60 : 30;
+  c.hidden = false;
+  c.className = 'tchip' + (tst.paused ? ' pause' : r <= 0 ? ' over' : r <= warn ? ' warn' : '');
+  $('tTime').textContent = (tst.paused ? '❚❚ ' : '⏱ ') + fmt(r);
+  $('tPart').textContent = tst.title;
+}
+setInterval(renderTimer, 500);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) connectState(); });
+
+renderDest(); renderQuick(); renderFoot(); renderWho(); connectState();
+if (!topic() || !myName.trim()) openSheet('code');
 }
 </script>
 </body>
