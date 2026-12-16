@@ -148,30 +148,42 @@ function toast(msg, err) {
 }
 function hhmm() { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
 
-function pubUrl(t, text, to) {
-  return 'https://ntfy.sh/' + t + '/publish?title=' + encodeURIComponent(to) + '&message=' + encodeURIComponent(text);
+function pubUrl(t, text, to, tag) {
+  return 'https://ntfy.sh/' + t + '/publish?title=' + encodeURIComponent(to) + '&message=' + encodeURIComponent(text) + (tag ? '&tags=' + tag : '');
+}
+// confirmação: a app ouve o próprio canal e espera ver a mensagem passar
+const echoes = {};
+function newTag() { return 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+async function ensureStream() {
+  if (!es || es.readyState === 2) connectState();
+  for (let i = 0; i < 16 && es && es.readyState !== 1; i++) await new Promise(r => setTimeout(r, 250));
+  return !!(es && es.readyState === 1);
+}
+async function waitEcho(tag, ms) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { if (echoes[tag]) return true; await new Promise(r => setTimeout(r, 200)); }
+  return !!echoes[tag];
+}
+async function publish(t, text, to) {
+  const tag = newTag();
+  const listening = await ensureStream();
+  // envio "às cegas": o Safari nunca bloqueia este tipo de pedido
+  try { await fetch(pubUrl(t, text, to, tag), { mode: 'no-cors', cache: 'no-store', signal: withTimeout(10000) }); }
+  catch (e) { return { ok: false, why: (e && e.name === 'AbortError') ? 'sem resposta em 10 segundos' : 'sem ligação à internet' }; }
+  if (!listening) return { ok: 'maybe' };
+  return (await waitEcho(tag, 8000)) ? { ok: true } : { ok: 'maybe' };
 }
 async function send(text, to) {
   if (!topic()) { openSheet('code'); return false; }
   if (!myName.trim()) { openSheet('code'); toast('Escreve primeiro o teu nome', true); return false; }
   if (to === 'Feedback') text = myName.trim();
   else text = myName.trim() + ': ' + text;
-  let why = '';
-  // 1.ª forma: pedido simples (o mesmo tipo que o Safari deixa ler)
-  try {
-    const r = await fetch(pubUrl(topic(), text, to), { cache: 'no-store', signal: withTimeout(8000) });
-    if (r.ok) return true;
-    why = 'o serviço respondeu ' + r.status + (r.status === 429 ? ' (demasiados envios seguidos, espera 1 minuto)' : '');
-    if (r.status >= 400 && r.status < 500) { toast('✖ Não enviou: ' + why, true); return false; }
-  } catch (e) { why = (e && e.name === 'AbortError') ? 'sem resposta em 8 segundos' : ((e && e.message) || 'falha de ligação'); }
-  // 2.ª forma: envio "às cegas" (sai, mas sem confirmação)
-  try {
-    await fetch(pubUrl(topic(), text, to), { mode: 'no-cors', cache: 'no-store', signal: withTimeout(8000) });
-    return 'unconfirmed';
-  } catch (e) {
-    toast('✖ Não enviou: ' + why, true);
-    return false;
-  }
+  toast('A enviar…');
+  const r = await publish(topic(), text, to);
+  if (r.ok === true) { if (navigator.vibrate) navigator.vibrate(40); return true; }
+  if (r.ok === 'maybe') return 'unconfirmed';
+  toast('✖ Não enviou: ' + r.why, true);
+  return false;
 }
 function withTimeout(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }
 let pongs = {};
@@ -180,23 +192,19 @@ async function testLink() {
   const say = (t, ok) => { out.textContent = t; out.style.color = ok ? '#2e7d32' : (ok === false ? '#d32f2f' : '#737a85'); };
   const c = clean($('shI').value);
   if (c.length !== 8) { say('✖ O código deve ter 8 letras/números (ex.: ABCD-2345). Este tem ' + c.length + '.', false); return; }
-  if (c !== clean(code)) { code = c; store.set('ct_code', code); renderFoot(); connectState(); await new Promise(r => setTimeout(r, 1500)); }
-  say('A testar… (até 10 segundos)');
-  try {
-    const r = await fetch('https://ntfy.sh/v1/health', { cache: 'no-store', signal: withTimeout(8000) });
-    if (!r.ok) { say('✖ O serviço respondeu ' + r.status, false); return; }
-  } catch (e) { say('✖ Não chego ao serviço de mensagens. Confirma a internet.', false); return; }
+  if (c !== clean(code)) { code = c; store.set('ct_code', code); renderFoot(); connectState(); }
+  say('A testar… (até 12 segundos)');
+  const listening = await ensureStream();
+  if (!listening) { say('✖ Não consigo ouvir o canal de mensagens. Confirma a internet e tenta outra vez.', false); return; }
   pongs = {};
-  try {
-    const r = await fetch(pubUrl('canidelo-tel-' + c, 'ping', 'ping'), { cache: 'no-store', signal: withTimeout(8000) });
-    if (!r.ok) { say('✖ O serviço recusou o envio (' + r.status + ').', false); return; }
-  } catch (e) { say('✖ O envio falhou: ' + ((e && e.message) || 'erro'), false); return; }
-  for (let i = 0; i < 20 && !(pongs.pc && pongs.tab); i++) await new Promise(r => setTimeout(r, 500));
-  const parts = [];
-  parts.push(pongs.pc ? '✔ PC respondeu' : '— PC não respondeu');
-  parts.push(pongs.tab ? '✔ Tablet respondeu' : '— Tablet não respondeu');
-  if (pongs.pc || pongs.tab) say(parts.join('   ·   ') + '. O código está certo.', true);
-  else say('✖ Ninguém respondeu. Ou o código está errado (compara com o que aparece no PC: "telemóvel XXXX-XXXX"), ou o Canidelo Timer está fechado no PC e no tablet.', false);
+  const r = await publish('canidelo-tel-' + c, 'ping', 'ping');
+  if (r.ok === false) { say('✖ Não enviou: ' + r.why, false); return; }
+  for (let i = 0; i < 16 && !(pongs.pc && pongs.tab); i++) await new Promise(r => setTimeout(r, 250));
+  const sent = r.ok === true ? '✔ Envio confirmado' : '⚠ Envio sem confirmação';
+  const parts = [sent, pongs.pc ? '✔ PC respondeu' : '— PC não respondeu', pongs.tab ? '✔ Tablet respondeu' : '— Tablet não respondeu'];
+  if (pongs.pc || pongs.tab) say(parts.join(' · ') + '. Está tudo certo.', true);
+  else if (r.ok === true) say(parts.join(' · ') + '. O envio funciona; o PC e o tablet não responderam — estão abertos e atualizados?', null);
+  else say(parts.join(' · ') + '. Não consegui confirmar o envio.', false);
 }
 
 function renderDest() {
@@ -214,7 +222,7 @@ function renderWho() {
   $('whoAv').textContent = n ? n.charAt(0).toUpperCase() : '?';
 }
 function renderFoot() {
-  $('foot').textContent = (topic() ? 'Código do telemóvel: ' + pretty(code) : 'Falta o código de ligação — toca em ⚙︎') + '  ·  versão 6';
+  $('foot').textContent = (topic() ? 'Código do telemóvel: ' + pretty(code) : 'Falta o código de ligação — toca em ⚙︎') + '  ·  versão 7';
 }
 function openSheet(mode) {
   sheetMode = mode;
@@ -245,7 +253,7 @@ $('quick').addEventListener('click', async e => {
   const b = e.target.closest('[data-i]'); if (!b || document.body.classList.contains('editing')) return;
   const q = quick[+b.dataset.i];
   const ok = await send(q, dest);
-  if (ok) toast((ok === true ? '✔ ' : '➜ ') + '"' + q + '" enviada para ' + dest + ' às ' + hhmm());
+  if (ok) toast((ok === true ? '✔ "' + q + '" entregue' : '➜ "' + q + '" enviada (sem confirmação)') + ' · ' + dest + ' · ' + hhmm());
 });
 $('edit').addEventListener('click', () => {
   document.body.classList.toggle('editing');
@@ -254,13 +262,13 @@ $('edit').addEventListener('click', () => {
 });
 $('fb').addEventListener('click', async () => {
   const ok = await send('feedback', 'Feedback');
-  if (ok) toast('😉 Alerta de feedback enviado às ' + hhmm() + ' por ' + myName.trim());
+  if (ok) toast((ok === true ? '😉 Alerta de feedback entregue' : '➜ Alerta enviado (sem confirmação)') + ' · ' + hhmm());
 });
 $('send').addEventListener('click', async () => {
   const t = $('txt').value.trim();
   if (!t) { toast('Escreve primeiro a mensagem', true); $('txt').focus(); return; }
   const ok = await send(t, dest);
-  if (ok) { toast((ok === true ? '✔ ' : '➜ ') + 'Enviada para ' + dest + ' às ' + hhmm()); $('txt').value = ''; $('txt').blur(); }
+  if (ok) { toast((ok === true ? '✔ Entregue' : '➜ Enviada (sem confirmação)') + ' · ' + dest + ' · ' + hhmm()); $('txt').value = ''; $('txt').blur(); }
 });
 $('cfg').addEventListener('click', () => openSheet('code'));
 $('whoEdit').addEventListener('click', () => { openSheet('code'); setTimeout(() => $('shN').focus(), 80); });
@@ -289,7 +297,9 @@ function connectState() {
   es = new EventSource('https://ntfy.sh/' + topic() + '/sse?since=10m');
   es.onmessage = ev => {
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
-    if (m.event !== 'message' || m.title !== 'estado') return;
+    if (m.event !== 'message') return;
+    if (m.tags && m.tags.length) for (const t of m.tags) echoes[t] = true;
+    if (m.title !== 'estado') return;
     let p; try { p = JSON.parse(m.message); } catch (e) { return; }
     if (p.pong) { pongs[p.pong] = true; return; }
     const age = Math.max(0, Date.now() / 1000 - m.time);
