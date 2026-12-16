@@ -9,6 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Canidelo">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#4A6DA7">
+<meta name="referrer" content="no-referrer">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.json">
@@ -169,6 +170,7 @@ function frameGet(url) {
   const f = document.createElement('iframe');
   f.style.cssText = 'position:absolute;width:1px;height:1px;left:-9999px;top:-9999px;border:0;opacity:0';
   f.setAttribute('aria-hidden', 'true');
+  f.setAttribute('referrerpolicy', 'no-referrer');
   f.src = url;
   document.body.appendChild(f);
   setTimeout(() => { try { f.remove(); } catch (e) {} }, 15000);
@@ -182,7 +184,7 @@ async function publish(t, text, to) {
   frameGet(url);
   if (listening && await waitEcho(tag, 5000)) return { ok: true };
   // 2.ª forma (se a 1.ª não chegou): pedido simples
-  try { await fetch(url, { mode: 'no-cors', cache: 'no-store', signal: withTimeout(8000) }); } catch (e) {}
+  try { await fetch(url, { mode: 'no-cors', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: withTimeout(8000) }); } catch (e) {}
   if (listening && await waitEcho(tag, 5000)) return { ok: true };
   return { ok: listening ? 'lost' : 'maybe' };
 }
@@ -236,7 +238,7 @@ function renderWho() {
   $('whoAv').textContent = n ? n.charAt(0).toUpperCase() : '?';
 }
 function renderFoot() {
-  $('foot').textContent = (topic() ? 'Código do telemóvel: ' + pretty(code) : 'Falta o código de ligação — toca em ⚙︎') + '  ·  versão 8';
+  $('foot').textContent = (topic() ? 'Código do telemóvel: ' + pretty(code) : 'Falta o código de ligação — toca em ⚙︎') + '  ·  versão 9';
 }
 function openSheet(mode) {
   sheetMode = mode;
