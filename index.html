@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Canidelo Timer</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Canidelo">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#4A6DA7">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.json">
+<style>
+:root{--a:#4A6DA7;--ad:#375587;--ink:#283038;--soft:#737a85;--bg:#f3f5f9;--card:#fff;--line:#dfe4ec;--red:#d32f2f}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + 20px) env(safe-area-inset-left)}
+button{font:inherit;border:0;cursor:pointer}
+header{background:var(--a);color:#fff;display:flex;align-items:center;gap:12px;padding:14px 18px}
+header img{width:44px;height:44px}
+header h1{font-size:21px;margin:0;font-weight:650;flex:1}
+header button{background:rgba(255,255,255,.16);color:#fff;width:40px;height:40px;border-radius:20px;font-size:19px}
+main{padding:16px;max-width:520px;margin:0 auto}
+.fb{width:100%;background:var(--red);color:#fff;border-radius:22px;padding:22px 16px;display:flex;align-items:center;justify-content:center;gap:14px;font-size:30px;font-weight:800;letter-spacing:.5px;box-shadow:0 6px 18px rgba(211,47,47,.35)}
+.fb span{font-size:40px}
+.fb small{display:block;font-size:13px;font-weight:500;opacity:.85;letter-spacing:0}
+.fb:active{transform:scale(.98);background:#b71c1c}
+h2{font-size:13px;color:var(--soft);font-weight:600;margin:22px 4px 8px;text-transform:none}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);background:#e3e8f0;border-radius:14px;padding:4px;gap:4px}
+.seg button{background:transparent;color:var(--ink);border-radius:11px;height:42px;font-weight:600}
+.seg button.on{background:#fff;color:var(--a);box-shadow:0 1px 4px rgba(0,0,0,.12)}
+.quick{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.quick button{background:var(--card);border:1.5px solid var(--line);border-radius:16px;min-height:62px;padding:10px 12px;text-align:left;font-weight:600;color:var(--ink);position:relative}
+.quick button:active{border-color:var(--a);background:#eef3fb}
+.quick .x{position:absolute;top:-8px;right:-8px;width:26px;height:26px;border-radius:13px;background:var(--red);color:#fff;font-size:15px;line-height:26px;text-align:center;display:none}
+.editing .quick .x{display:block}
+.row{display:flex;justify-content:space-between;align-items:center}
+.link{background:none;color:var(--a);font-weight:600;font-size:14px;padding:4px}
+textarea{width:100%;min-height:96px;border:1.5px solid var(--line);border-radius:16px;padding:12px 14px;font:inherit;font-size:17px;resize:none;background:#fff;color:var(--ink)}
+textarea:focus{outline:none;border-color:var(--a)}
+.send{width:100%;margin-top:10px;background:var(--a);color:#fff;border-radius:16px;height:54px;font-weight:700;font-size:18px}
+.send:active{background:var(--ad)}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 24px);transform:translateX(-50%) translateY(20px);background:#1f2a44;color:#fff;padding:12px 18px;border-radius:14px;font-weight:600;opacity:0;transition:.25s;max-width:90%;text-align:center;pointer-events:none}
+.toast.show{opacity:1;transform:translateX(-50%)}
+.toast.err{background:var(--red)}
+.sheet{position:fixed;inset:0;background:rgba(20,26,40,.45);display:none;align-items:flex-end;justify-content:center;z-index:5}
+.sheet.open{display:flex}
+.sheet .box{background:#fff;width:100%;max-width:520px;border-radius:22px 22px 0 0;padding:22px 18px calc(env(safe-area-inset-bottom) + 22px)}
+.sheet h3{margin:0 0 6px;font-size:20px}
+.sheet p{margin:0 0 14px;color:var(--soft);font-size:14px}
+.sheet input{width:100%;height:50px;border:1.5px solid var(--line);border-radius:14px;padding:0 14px;font-size:17px}
+.sheet input:focus{outline:none;border-color:var(--a)}
+.sheet .btns{display:flex;gap:10px;margin-top:14px}
+.sheet .btns button{flex:1;height:50px;border-radius:14px;font-weight:700}
+.ghost{background:#eef1f6;color:var(--ink)}
+.prim{background:var(--a);color:#fff}
+.foot{text-align:center;color:var(--soft);font-size:12px;margin-top:26px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <img src="logo.png" alt="">
+  <h1>Canidelo Timer</h1>
+  <button id="cfg" aria-label="Definições">⚙︎</button>
+</header>
+
+<main id="app">
+  <button class="fb" id="fb"><span>😉</span><div>FEEDBACK<small>Alerta para a mesa de mistura (PC)</small></div></button>
+
+  <h2>Enviar mensagem para</h2>
+  <div class="seg" id="dest">
+    <button data-d="Tablet" class="on">Tablet</button>
+    <button data-d="PC">PC</button>
+    <button data-d="Ambos">Ambos</button>
+  </div>
+
+  <div class="row"><h2>Mensagens rápidas</h2><button class="link" id="edit">Editar</button></div>
+  <div class="quick" id="quick"></div>
+
+  <h2>Escrever mensagem</h2>
+  <textarea id="txt" placeholder="Escreve aqui a mensagem…"></textarea>
+  <button class="send" id="send">Enviar</button>
+
+  <div class="foot" id="foot"></div>
+</main>
+
+<div class="sheet" id="sheet"><div class="box">
+  <h3 id="shT">Código de ligação</h3>
+  <p id="shP">Escreve o código do iPhone que recebeste (só é preciso uma vez).</p>
+  <input id="shI" autocomplete="off" autocapitalize="none" spellcheck="false">
+  <div class="btns"><button class="ghost" id="shC">Cancelar</button><button class="prim" id="shOk">Guardar</button></div>
+</div></div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const DEF = ['Pode concluir', 'Falta 1 minuto', 'Fale mais perto do microfone', 'Microfone desligado', 'Mais volume', 'Sem som no Zoom'];
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+let code = store.get('ct_code', '');
+let dest = store.get('ct_dest', 'Tablet');
+let quick = store.get('ct_quick', DEF);
+let sheetMode = 'code';
+
+function topic() {
+  const c = code.trim().replace(/^https?:\/\/ntfy\.sh\//, '').replace(/^canidelo-tel-/, '');
+  return c ? 'canidelo-tel-' + c : '';
+}
+function toast(msg, err) {
+  const t = $('toast'); t.textContent = msg; t.className = 'toast show' + (err ? ' err' : '');
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.className = 'toast' + (err ? ' err' : ''), 2600);
+}
+function hhmm() { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+
+async function send(text, to) {
+  if (!topic()) { openSheet('code'); return false; }
+  try {
+    const r = await fetch('https://ntfy.sh/' + encodeURIComponent(topic()) + '?title=' + encodeURIComponent(to), {
+      method: 'POST', body: text
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (navigator.vibrate) navigator.vibrate(40);
+    return true;
+  } catch (e) {
+    toast('✖ Não enviou. Tens internet?', true);
+    return false;
+  }
+}
+
+function renderDest() {
+  for (const b of $('dest').children) b.classList.toggle('on', b.dataset.d === dest);
+}
+function renderQuick() {
+  $('quick').innerHTML = quick.map((q, i) =>
+    `<button data-i="${i}"><span class="lbl"></span><span class="x" data-x="${i}">×</span></button>`).join('') +
+    `<button data-add="1" style="color:var(--a);border-style:dashed;display:${document.body.classList.contains('editing') ? 'block' : 'none'}">＋ Nova</button>`;
+  [...$('quick').querySelectorAll('[data-i] .lbl')].forEach((s, i) => s.textContent = quick[i]);
+}
+function renderFoot() {
+  $('foot').textContent = topic() ? 'Ligado com o código ' + code.trim().slice(0, 4).toUpperCase() + '…' : 'Falta o código de ligação — toca em ⚙︎';
+}
+function openSheet(mode) {
+  sheetMode = mode;
+  if (mode === 'code') {
+    $('shT').textContent = 'Código de ligação';
+    $('shP').textContent = 'Escreve o código do iPhone que recebeste. Só é preciso uma vez.';
+    $('shI').value = code; $('shI').placeholder = 'cola aqui o código';
+  } else {
+    $('shT').textContent = 'Nova mensagem rápida';
+    $('shP').textContent = 'Fica guardada neste iPhone.';
+    $('shI').value = ''; $('shI').placeholder = 'ex.: Pode começar';
+  }
+  $('sheet').classList.add('open');
+  setTimeout(() => $('shI').focus(), 50);
+}
+
+$('dest').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  dest = b.dataset.d; store.set('ct_dest', dest); renderDest();
+});
+$('quick').addEventListener('click', async e => {
+  const x = e.target.closest('[data-x]');
+  if (x) { quick.splice(+x.dataset.x, 1); store.set('ct_quick', quick); renderQuick(); return; }
+  if (e.target.closest('[data-add]')) { openSheet('quick'); return; }
+  const b = e.target.closest('[data-i]'); if (!b || document.body.classList.contains('editing')) return;
+  const q = quick[+b.dataset.i];
+  if (await send(q, dest)) toast('✔ "' + q + '" enviada para ' + dest + ' às ' + hhmm());
+});
+$('edit').addEventListener('click', () => {
+  document.body.classList.toggle('editing');
+  $('edit').textContent = document.body.classList.contains('editing') ? 'Concluir' : 'Editar';
+  renderQuick();
+});
+$('fb').addEventListener('click', async () => {
+  if (await send('feedback', 'Feedback')) toast('😉 Alerta de feedback enviado às ' + hhmm());
+});
+$('send').addEventListener('click', async () => {
+  const t = $('txt').value.trim();
+  if (!t) { toast('Escreve primeiro a mensagem', true); $('txt').focus(); return; }
+  if (await send(t, dest)) { toast('✔ Enviada para ' + dest + ' às ' + hhmm()); $('txt').value = ''; $('txt').blur(); }
+});
+$('cfg').addEventListener('click', () => openSheet('code'));
+$('shC').addEventListener('click', () => $('sheet').classList.remove('open'));
+$('shOk').addEventListener('click', () => {
+  const v = $('shI').value.trim();
+  if (sheetMode === 'code') { code = v; store.set('ct_code', code); renderFoot(); if (v) toast('✔ Código guardado'); }
+  else if (v) { quick.push(v); store.set('ct_quick', quick); renderQuick(); }
+  $('sheet').classList.remove('open');
+});
+$('shI').addEventListener('keydown', e => { if (e.key === 'Enter') $('shOk').click(); });
+
+renderDest(); renderQuick(); renderFoot();
+if (!topic()) openSheet('code');
+}
+</script>
+</body>
+</html>
